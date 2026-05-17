@@ -42,7 +42,7 @@ you've looked at, with AI analysis for each.
 ## Quickstart
 
 ```bash
-git clone https://github.com/yourname/ai-job-tracker
+git clone https://github.com/tharun-kumar1904/ai-job-tracker
 cd ai-job-tracker
 cp docker/.env.example docker/.env
 # Fill in docker/.env (see docs/setup-guide.md)
@@ -91,4 +91,4 @@ ai-job-tracker/
 ---
 
 ## Author
-Your Name — [LinkedIn](https://linkedin.com) | [Portfolio](https://yoursite.com)
+Tharun Kumar — [GitHub](https://github.com/tharun-kumar1904)

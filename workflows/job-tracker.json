@@ -360,12 +360,14 @@
     },
     "Merge Cover Letter": {
       "main": [
-        [{ "node": "Save to Google Sheets", "type": "main", "index": 0 }],
-        [{ "node": "Save to Notion", "type": "main", "index": 0 }],
-        [{ "node": "Telegram Notification", "type": "main", "index": 0 }]
+        [
+          { "node": "Save to Google Sheets", "type": "main", "index": 0 },
+          { "node": "Save to Notion", "type": "main", "index": 0 },
+          { "node": "Telegram Notification", "type": "main", "index": 0 }
+        ]
       ]
     },
-    "Save to Notion": {
+    "Telegram Notification": {
       "main": [[{ "node": "Webhook Response", "type": "main", "index": 0 }]]
     }
   },

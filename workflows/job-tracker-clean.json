@@ -445,16 +445,12 @@
                                                                         "node":  "Save to Google Sheets",
                                                                         "type":  "main",
                                                                         "index":  0
-                                                                    }
-                                                                ],
-                                                                [
+                                                                    },
                                                                     {
                                                                         "node":  "Save to Notion",
                                                                         "type":  "main",
                                                                         "index":  0
-                                                                    }
-                                                                ],
-                                                                [
+                                                                    },
                                                                     {
                                                                         "node":  "Telegram Notification",
                                                                         "type":  "main",
@@ -463,7 +459,7 @@
                                                                 ]
                                                             ]
                                                },
-                        "Save to Notion":  {
+                        "Telegram Notification":  {
                                                "main":  [
                                                             [
                                                                 {
