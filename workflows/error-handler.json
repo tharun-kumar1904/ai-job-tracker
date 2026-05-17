@@ -1,0 +1,43 @@
+{
+  "name": "Error Handler — Job Tracker",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $input.item.json;\nreturn [{ json: {\n  workflowName: err.workflow?.name || 'Unknown',\n  lastNode: err.execution?.lastNodeExecuted || 'Unknown',\n  errorMsg: err.execution?.error?.message || 'No message',\n  executionId: err.execution?.id || 'N/A',\n  timestamp: new Date().toISOString()\n}}];"
+      },
+      "name": "Format Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [420, 300]
+    },
+    {
+      "parameters": {
+        "chatId": "REPLACE_WITH_YOUR_CHAT_ID",
+        "text": "❌ *n8n Error — Job Tracker*\n\nWorkflow: {{ $json.workflowName }}\nFailed at: {{ $json.lastNode }}\nError: `{{ $json.errorMsg }}`\nTime: {{ $json.timestamp }}",
+        "additionalFields": { "parse_mode": "Markdown" }
+      },
+      "name": "Telegram Error Alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [640, 300],
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID",
+          "name": "Telegram API"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Error Trigger": { "main": [[{ "node": "Format Error", "type": "main", "index": 0 }]] },
+    "Format Error": { "main": [[{ "node": "Telegram Error Alert", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" }
+}

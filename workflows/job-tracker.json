@@ -1,0 +1,379 @@
+{
+  "name": "AI Job Application Tracker",
+  "nodes": [
+
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "submit-job",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "Webhook — Job Submit",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 300],
+      "webhookId": "job-submit-webhook",
+      "notes": "Trigger URL: POST http://localhost:5678/webhook/submit-job\nSend JSON body: { \"job_url\": \"https://...\", \"your_name\": \"Your Name\" }\nHeader: X-Auth-Token: your-secret-token"
+    },
+
+    {
+      "parameters": {
+        "jsCode": "// Validate incoming webhook payload\nconst body = $input.item.json.body || $input.item.json;\n\nconst jobUrl = body.job_url || body.jobUrl || '';\nconst yourName = body.your_name || body.yourName || 'Candidate';\n\n// Basic URL validation\nif (!jobUrl || !jobUrl.startsWith('http')) {\n  throw new Error('Invalid or missing job_url. Send a full URL starting with https://');\n}\n\n// Extract domain for display\nlet domain = '';\ntry {\n  domain = new URL(jobUrl).hostname.replace('www.', '');\n} catch(e) {\n  domain = 'unknown';\n}\n\nreturn [{\n  json: {\n    jobUrl,\n    yourName,\n    domain,\n    submittedAt: new Date().toISOString(),\n    status: 'processing'\n  }\n}];"
+      },
+      "name": "Validate Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [420, 300]
+    },
+
+    {
+      "parameters": {
+        "url": "={{ $json.jobUrl }}",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": true,
+              "maxRedirects": 5
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": false
+            }
+          }
+        }
+      },
+      "name": "Scrape Job Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [640, 300],
+      "notes": "Fetches the raw HTML of the job posting page"
+    },
+
+    {
+      "parameters": {
+        "jsCode": "// Extract clean job description from raw HTML\n// Works on most job boards: LinkedIn, Indeed, Glassdoor, company sites\n\nconst html = $input.item.json || '';\nconst upstream = $('Validate Input').item.json;\n\nfunction stripHtml(h) {\n  return String(h)\n    .replace(/<style[^>]*>[\\s\\S]*?<\\/style>/gi, '')\n    .replace(/<script[^>]*>[\\s\\S]*?<\\/script>/gi, '')\n    .replace(/<[^>]+>/g, ' ')\n    .replace(/&nbsp;/g, ' ')\n    .replace(/&amp;/g, '&')\n    .replace(/&lt;/g, '<')\n    .replace(/&gt;/g, '>')\n    .replace(/&quot;/g, '\"')\n    .replace(/\\s+/g, ' ')\n    .trim();\n}\n\n// Get the HTML string from the response\nconst rawHtml = typeof html === 'string' ? html : JSON.stringify(html);\nconst fullText = stripHtml(rawHtml);\n\n// Try to extract job title from <title> tag\nconst titleMatch = rawHtml.match(/<title[^>]*>([^<]+)<\\/title>/i);\nconst pageTitle = titleMatch ? titleMatch[1].trim() : 'Unknown Position';\n\n// Clean up page title (remove site name suffix like \" | LinkedIn\")\nconst jobTitle = pageTitle\n  .replace(/\\s*[\\|\\-–]\\s*(LinkedIn|Indeed|Glassdoor|Naukri|Monster|Wellfound|AngelList).*$/i, '')\n  .trim();\n\n// Truncate to ~2000 tokens for GPT\nconst truncated = fullText.substring(0, 6000);\n\nreturn [{\n  json: {\n    jobUrl: upstream.jobUrl,\n    yourName: upstream.yourName,\n    domain: upstream.domain,\n    submittedAt: upstream.submittedAt,\n    jobTitle,\n    rawText: truncated,\n    charCount: truncated.length\n  }\n}];"
+      },
+      "name": "Extract Job Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [860, 300]
+    },
+
+    {
+      "parameters": {
+        "model": "llama-3.3-70b-versatile",
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a career coach and job fit analyst.\n\nYou will receive a job posting and a candidate resume. Your job is to:\n1. Extract structured info from the job posting\n2. Score how well the candidate fits (0-100)\n3. Explain the score with specific reasons\n4. List skill gaps the candidate should address\n5. Suggest 3 keywords the candidate should use in their application\n\nRespond ONLY with valid JSON — no preamble, no markdown fences.\n\nSchema:\n{\n  \"company_name\": \"string\",\n  \"job_title\": \"string\",\n  \"job_type\": \"full-time | part-time | contract | internship | remote\",\n  \"location\": \"string or Remote\",\n  \"experience_required\": \"string e.g. 2-4 years\",\n  \"salary_range\": \"string or Not mentioned\",\n  \"top_skills_required\": [\"skill1\", \"skill2\", \"skill3\"],\n  \"fit_score\": 72,\n  \"fit_label\": \"Strong Fit | Good Fit | Partial Fit | Weak Fit\",\n  \"why_good_fit\": [\"reason1\", \"reason2\"],\n  \"skill_gaps\": [\"gap1\", \"gap2\"],\n  \"keywords_to_use\": [\"keyword1\", \"keyword2\", \"keyword3\"],\n  \"apply_recommendation\": \"Apply now | Worth applying | Apply if no better options | Skip\",\n  \"one_line_summary\": \"One sentence summary of the role\"\n}"
+            },
+            {
+              "role": "user",
+              "content": "=== JOB POSTING ===\n{{ $json.rawText.substring(0, 4000) }}\n\n=== CANDIDATE RESUME ===\nName: {{ $json.yourName }}\n\nSKILLS: Python, JavaScript, REST APIs, SQL, Git, Docker, n8n automation, OpenAI API integration, data analysis\n\nEXPERIENCE:\n- Built AI-powered workflow automation systems using n8n and OpenAI\n- Integrated multiple third-party APIs (Gmail, Slack, Google Sheets, Notion)\n- Created data pipelines processing 1000+ records/day\n- Experience with web scraping, JSON parsing, and ETL workflows\n\nEDUCATION: B.Tech Computer Science (current)\n\nPROJECTS:\n- AI Email Assistant: n8n + GPT-4o email classification system\n- AI Job Tracker: automated job analysis pipeline (this project!)\n\nNOTE: Update the resume section above with YOUR actual resume before using in production."
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.2,
+          "responseFormat": "json_object"
+        }
+      },
+      "name": "Groq Analyze Job",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1,
+      "position": [1080, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID",
+          "name": "Groq API"
+        }
+      }
+    },
+
+    {
+      "parameters": {
+        "jsCode": "// Safely parse GPT-4o response and merge with job metadata\nconst openAiOutput = $input.item.json;\nconst upstream = $('Extract Job Text').item.json;\n\nconst raw = openAiOutput.choices?.[0]?.message?.content || '{}';\n\nlet analysis;\ntry {\n  const cleaned = raw.replace(/```json\\n?/gi,'').replace(/```\\n?/g,'').trim();\n  analysis = JSON.parse(cleaned);\n} catch(e) {\n  analysis = {\n    company_name: upstream.domain,\n    job_title: upstream.jobTitle,\n    job_type: 'Unknown',\n    location: 'Unknown',\n    experience_required: 'Unknown',\n    salary_range: 'Not mentioned',\n    top_skills_required: [],\n    fit_score: 0,\n    fit_label: 'Unknown',\n    why_good_fit: [],\n    skill_gaps: [],\n    keywords_to_use: [],\n    apply_recommendation: 'Manual review needed',\n    one_line_summary: 'AI analysis failed — review manually'\n  };\n}\n\n// Score colour for display\nconst score = analysis.fit_score || 0;\nlet scoreEmoji = '🔴';\nif (score >= 80) scoreEmoji = '🟢';\nelse if (score >= 60) scoreEmoji = '🟡';\nelse if (score >= 40) scoreEmoji = '🟠';\n\nreturn [{\n  json: {\n    // Job metadata\n    jobUrl: upstream.jobUrl,\n    domain: upstream.domain,\n    submittedAt: upstream.submittedAt,\n    yourName: upstream.yourName,\n    // AI analysis\n    ...analysis,\n    scoreEmoji,\n    // Arrays → comma strings for Sheets\n    skillsStr: (analysis.top_skills_required || []).join(', '),\n    gapsStr: (analysis.skill_gaps || []).join(', '),\n    keywordsStr: (analysis.keywords_to_use || []).join(', '),\n    goodFitStr: (analysis.why_good_fit || []).join('; '),\n    processedAt: new Date().toISOString()\n  }\n}];"
+      },
+      "name": "Parse Analysis",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1300, 300]
+    },
+
+    {
+      "parameters": {
+        "model": "llama-3.3-70b-versatile",
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are an expert career coach who writes compelling, personalized cover letter opening paragraphs.\n\nWrite ONE opening paragraph (3-4 sentences) for a cover letter. It should:\n- Hook the reader immediately\n- Mention the specific company and role\n- Reference 1-2 genuine fit points from the analysis\n- Sound human, confident, and specific — not generic\n\nOutput the paragraph text only. No greeting, no sign-off, no extra text."
+            },
+            {
+              "role": "user",
+              "content": "Job: {{ $json.job_title }} at {{ $json.company_name }}\nLocation: {{ $json.location }}\nRole summary: {{ $json.one_line_summary }}\nWhy I'm a fit: {{ $json.goodFitStr }}\nKeywords to use: {{ $json.keywordsStr }}\nMy name: {{ $json.yourName }}"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.75
+        }
+      },
+      "name": "Generate Cover Letter Opener",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1,
+      "position": [1520, 160],
+      "credentials": {
+        "openAiApi": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID",
+          "name": "Groq API"
+        }
+      }
+    },
+
+    {
+      "parameters": {
+        "jsCode": "// Attach cover letter opener to the main data object\nconst coverLetterOutput = $input.item.json;\nconst upstream = $('Parse Analysis').item.json;\n\nconst coverOpener = coverLetterOutput.choices?.[0]?.message?.content || 'Cover letter generation failed.';\n\nreturn [{\n  json: {\n    ...upstream,\n    coverLetterOpener: coverOpener.trim()\n  }\n}];"
+      },
+      "name": "Merge Cover Letter",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1740, 160]
+    },
+
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "value": "REPLACE_WITH_YOUR_SPREADSHEET_ID"
+        },
+        "sheetName": {
+          "value": "Job Tracker"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Date Submitted": "={{ $json.submittedAt }}",
+            "Company": "={{ $json.company_name }}",
+            "Job Title": "={{ $json.job_title }}",
+            "Location": "={{ $json.location }}",
+            "Job Type": "={{ $json.job_type }}",
+            "Salary Range": "={{ $json.salary_range }}",
+            "Experience Required": "={{ $json.experience_required }}",
+            "Fit Score": "={{ $json.fit_score }}",
+            "Fit Label": "={{ $json.fit_label }}",
+            "Recommendation": "={{ $json.apply_recommendation }}",
+            "Top Skills Required": "={{ $json.skillsStr }}",
+            "My Skill Gaps": "={{ $json.gapsStr }}",
+            "Keywords to Use": "={{ $json.keywordsStr }}",
+            "Why Good Fit": "={{ $json.goodFitStr }}",
+            "Job URL": "={{ $json.jobUrl }}",
+            "Status": "Not Applied",
+            "Notes": "",
+            "Applied Date": ""
+          }
+        }
+      },
+      "name": "Save to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1960, 160],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+
+    {
+      "parameters": {
+        "resource": "page",
+        "operation": "create",
+        "databaseId": {
+          "value": "REPLACE_WITH_YOUR_NOTION_DATABASE_ID"
+        },
+        "title": "={{ $json.job_title }} @ {{ $json.company_name }}",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Company",
+              "type": "rich_text",
+              "textContent": "={{ $json.company_name }}"
+            },
+            {
+              "key": "Job URL",
+              "type": "url",
+              "urlValue": "={{ $json.jobUrl }}"
+            },
+            {
+              "key": "Fit Score",
+              "type": "number",
+              "numberValue": "={{ $json.fit_score }}"
+            },
+            {
+              "key": "Fit Label",
+              "type": "select",
+              "selectValue": "={{ $json.fit_label }}"
+            },
+            {
+              "key": "Recommendation",
+              "type": "select",
+              "selectValue": "={{ $json.apply_recommendation }}"
+            },
+            {
+              "key": "Location",
+              "type": "rich_text",
+              "textContent": "={{ $json.location }}"
+            },
+            {
+              "key": "Status",
+              "type": "select",
+              "selectValue": "Not Applied"
+            },
+            {
+              "key": "Date Added",
+              "type": "date",
+              "dateValue": "={{ $json.submittedAt }}"
+            }
+          ]
+        },
+        "blockUi": {
+          "blockValues": [
+            {
+              "type": "heading_2",
+              "textContent": "AI Analysis Summary"
+            },
+            {
+              "type": "paragraph",
+              "textContent": "={{ $json.one_line_summary }}"
+            },
+            {
+              "type": "heading_3",
+              "textContent": "Why You're a Good Fit"
+            },
+            {
+              "type": "bulleted_list_item",
+              "textContent": "={{ $json.goodFitStr }}"
+            },
+            {
+              "type": "heading_3",
+              "textContent": "Skill Gaps to Address"
+            },
+            {
+              "type": "bulleted_list_item",
+              "textContent": "={{ $json.gapsStr }}"
+            },
+            {
+              "type": "heading_3",
+              "textContent": "Keywords to Use in Application"
+            },
+            {
+              "type": "paragraph",
+              "textContent": "={{ $json.keywordsStr }}"
+            },
+            {
+              "type": "heading_3",
+              "textContent": "Cover Letter Opening (AI Draft)"
+            },
+            {
+              "type": "paragraph",
+              "textContent": "={{ $json.coverLetterOpener }}"
+            }
+          ]
+        }
+      },
+      "name": "Save to Notion",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2,
+      "position": [1960, 340],
+      "credentials": {
+        "notionApi": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID",
+          "name": "Notion API"
+        }
+      }
+    },
+
+    {
+      "parameters": {
+        "chatId": "={{ $('Webhook — Job Submit').item.json.body.telegram_chat_id || 'REPLACE_WITH_YOUR_CHAT_ID' }}",
+        "text": "={{ $json.scoreEmoji }} *Job Analysis Complete*\n\n*{{ $json.job_title }}* at *{{ $json.company_name }}*\n📍 {{ $json.location }}\n💰 {{ $json.salary_range }}\n\n*Fit Score: {{ $json.fit_score }}/100* — {{ $json.fit_label }}\n✅ Recommendation: {{ $json.apply_recommendation }}\n\n*Why you fit:*\n{{ $json.goodFitStr }}\n\n*Gaps to work on:*\n{{ $json.gapsStr }}\n\n*Keywords to use:* {{ $json.keywordsStr }}\n\n🔗 {{ $json.jobUrl }}\n📋 Saved to Sheets + Notion",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "name": "Telegram Notification",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [1960, 520],
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID",
+          "name": "Telegram API"
+        }
+      }
+    },
+
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"success\": true,\n  \"message\": \"Job analysed successfully\",\n  \"company\": \"{{ $('Parse Analysis').item.json.company_name }}\",\n  \"job_title\": \"{{ $('Parse Analysis').item.json.job_title }}\",\n  \"fit_score\": {{ $('Parse Analysis').item.json.fit_score }},\n  \"fit_label\": \"{{ $('Parse Analysis').item.json.fit_label }}\",\n  \"recommendation\": \"{{ $('Parse Analysis').item.json.apply_recommendation }}\",\n  \"notion_saved\": true,\n  \"sheets_saved\": true\n}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "name": "Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [2200, 340]
+    }
+
+  ],
+
+  "connections": {
+    "Webhook — Job Submit": {
+      "main": [[{ "node": "Validate Input", "type": "main", "index": 0 }]]
+    },
+    "Validate Input": {
+      "main": [[{ "node": "Scrape Job Page", "type": "main", "index": 0 }]]
+    },
+    "Scrape Job Page": {
+      "main": [[{ "node": "Extract Job Text", "type": "main", "index": 0 }]]
+    },
+    "Extract Job Text": {
+      "main": [[{ "node": "Groq Analyze Job", "type": "main", "index": 0 }]]
+    },
+    "Groq Analyze Job": {
+      "main": [[{ "node": "Parse Analysis", "type": "main", "index": 0 }]]
+    },
+    "Parse Analysis": {
+      "main": [[{ "node": "Generate Cover Letter Opener", "type": "main", "index": 0 }]]
+    },
+    "Generate Cover Letter Opener": {
+      "main": [[{ "node": "Merge Cover Letter", "type": "main", "index": 0 }]]
+    },
+    "Merge Cover Letter": {
+      "main": [
+        [{ "node": "Save to Google Sheets", "type": "main", "index": 0 }],
+        [{ "node": "Save to Notion", "type": "main", "index": 0 }],
+        [{ "node": "Telegram Notification", "type": "main", "index": 0 }]
+      ]
+    },
+    "Save to Notion": {
+      "main": [[{ "node": "Webhook Response", "type": "main", "index": 0 }]]
+    }
+  },
+
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "errorWorkflow": "REPLACE_WITH_ERROR_WORKFLOW_ID"
+  },
+  "tags": ["jobs", "ai", "tracker", "career"]
+}

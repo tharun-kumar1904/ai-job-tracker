@@ -1,0 +1,168 @@
+# AI Job Tracker — Setup Implementation Plan
+
+Full end-to-end setup of the AI Job Application Tracker using Docker + n8n + GPT-4o.
+
+---
+
+## ✅ TASK 1 — Project Structure (COMPLETE)
+
+All files read and understood. Here is the full architecture:
+
+| File | Purpose |
+|---|---|
+| `docker/docker-compose.yml` | Spins up **n8n** + **PostgreSQL 15** containers |
+| `docker/.env.example` | Template for environment variables |
+| `workflows/job-tracker.json` | Main n8n workflow (webhook → scrape → GPT-4o → Sheets + Notion + Telegram) |
+| `workflows/error-handler.json` | Error alert workflow — sends Telegram message on failure |
+| `scripts/extract-job-data.js` | Reference code for the "Extract Job Text" Code node |
+| `prompts/job-analyzer.md` | GPT-4o system prompt documentation |
+| `tests/sample-jobs.json` | Test payloads for local testing |
+
+---
+
+## ✅ TASK 2 — Docker Check (COMPLETE)
+
+```
+Docker version 29.2.1, build a5c7197
+Docker Compose version v5.1.0
+```
+✅ Docker is installed and working correctly.
+
+---
+
+## 📋 TASK 3 — Environment File Setup
+
+### Generated Encryption Key
+
+```
+dc5c1ca3799e17bc2cbd4513a3321258e7db084563d679dd67706713d2244714
+```
+> ⚠️ **Copy this key now** — you need to paste it into `docker/.env` below.
+
+### What to fill in `docker/.env`
+
+After running `copy docker\.env.example docker\.env`, open the file and set these values:
+
+```ini
+# ============================================================
+# AI Job Tracker — Environment Variables
+# ============================================================
+
+# n8n login — these become your username/password at http://localhost:5678
+N8N_USER=admin
+N8N_PASSWORD=<<CHOOSE A STRONG PASSWORD>>
+
+# PASTE THE GENERATED KEY BELOW (the one above):
+N8N_ENCRYPTION_KEY=dc5c1ca3799e17bc2cbd4513a3321258e7db084563d679dd67706713d2244714
+
+# Your n8n URL (keep as-is for local use)
+WEBHOOK_URL=http://localhost:5678
+
+# PostgreSQL — pick any secure passwords (used internally only)
+DB_USER=jobtracker_user
+DB_PASSWORD=<<CHOOSE A STRONG DB PASSWORD>>
+```
+
+> [!IMPORTANT]
+> **DO NOT** put your OpenAI API key, Google credentials, Notion token, or Telegram bot token here.
+> Those go inside the n8n UI under **Settings → Credentials** (they are encrypted by n8n automatically).
+
+---
+
+## 📋 TASK 4 — Workflow JSON Validation
+
+### JSON Validity
+Both workflow files are **valid JSON** — no syntax errors found.
+
+### Placeholders You Must Replace (inside n8n UI, NOT in the JSON files)
+
+#### In `workflows/job-tracker.json`:
+
+| Node | Placeholder | What to replace with |
+|---|---|---|
+| **GPT-4o Analyze Job** | `REPLACE_WITH_YOUR_CREDENTIAL_ID` | Your saved OpenAI API credential ID in n8n |
+| **Generate Cover Letter Opener** | `REPLACE_WITH_YOUR_CREDENTIAL_ID` | Same OpenAI API credential |
+| **Save to Google Sheets** | `REPLACE_WITH_YOUR_CREDENTIAL_ID` | Your Google Sheets OAuth2 credential ID |
+| **Save to Google Sheets** | `REPLACE_WITH_YOUR_SPREADSHEET_ID` | Your Google Sheet document ID from the URL |
+| **Save to Notion** | `REPLACE_WITH_YOUR_CREDENTIAL_ID` | Your Notion API credential ID |
+| **Save to Notion** | `REPLACE_WITH_YOUR_NOTION_DATABASE_ID` | Your Notion database ID from the URL |
+| **Telegram Notification** | `REPLACE_WITH_YOUR_CREDENTIAL_ID` | Your Telegram API credential ID |
+| **workflow settings** | `REPLACE_WITH_ERROR_WORKFLOW_ID` | The workflow ID of the Error Handler (assigned by n8n after import) |
+
+#### In `workflows/error-handler.json`:
+
+| Node | Placeholder | What to replace with |
+|---|---|---|
+| **Telegram Error Alert** | `REPLACE_WITH_YOUR_CREDENTIAL_ID` | Your Telegram API credential ID |
+| **Telegram Error Alert** | `REPLACE_WITH_YOUR_CHAT_ID` | Your Telegram Chat ID (get via @userinfobot) |
+
+> [!NOTE]
+> You do **not** edit the JSON files manually. All of these are fixed by clicking each node inside the n8n UI after importing the workflow.
+
+---
+
+## 📋 TASK 5 — Start n8n with Docker
+
+> [!IMPORTANT]
+> **STOP HERE** — before running Docker, you must fill in `docker/.env` first (Task 3 above).
+> Confirm to me when your `.env` file is ready and I will run the Docker command.
+
+Planned commands (pending your confirmation):
+```bash
+docker compose -f docker/docker-compose.yml up -d
+docker compose -f docker/docker-compose.yml ps
+```
+
+Expected output: two containers running:
+- `ai-job-tracker-n8n` — n8n app (port 5678)
+- `ai-job-tracker-db` — PostgreSQL 15
+
+---
+
+## 📋 TASK 6 — n8n UI Setup Checklist (runs after Docker is up)
+
+### Step-by-step numbered checklist
+
+1. Open **http://localhost:5678** → log in with your `N8N_USER` / `N8N_PASSWORD`
+2. **Import Error Handler first** (needed before main workflow):
+   - Click **Workflows** (left sidebar) → **Add Workflow** → **Import from File**
+   - Select `workflows/error-handler.json` → Import
+   - Note the workflow ID shown in the URL (e.g. `http://localhost:5678/workflow/1`) — save it
+3. **Import Main Workflow**:
+   - Repeat: **Import from File** → select `workflows/job-tracker.json`
+4. **Add Credentials** (Settings → Credentials → + Add Credential):
+   - **OpenAI API**: type = OpenAI API, paste your key from platform.openai.com/api-keys, name it `OpenAI API`
+   - **Google Sheets OAuth2**: follow cloud.google.com setup (enable Sheets + Drive APIs, create OAuth2 client), name it `Google Sheets OAuth2`
+   - **Notion API**: paste token from notion.so/my-integrations, name it `Notion API`
+   - **Telegram API**: paste bot token from @BotFather, name it `Telegram API`
+5. **Open AI Job Application Tracker workflow** → fix each node:
+   - Click **GPT-4o Analyze Job** → Credentials → select `OpenAI API`
+   - Click **Generate Cover Letter Opener** → Credentials → select `OpenAI API`
+   - Click **Save to Google Sheets** → Credentials → select `Google Sheets OAuth2` → paste your Spreadsheet ID
+   - Click **Save to Notion** → Credentials → select `Notion API` → paste your Database ID
+   - Click **Telegram Notification** → Credentials → select `Telegram API`
+   - (Optional) Update the resume text in the **GPT-4o Analyze Job** User Message
+6. Open **Error Handler — Job Tracker** workflow → fix the Telegram Error Alert node similarly
+7. **Link error handler to main workflow**:
+   - Open AI Job Application Tracker → click **⚙ Settings** (gear icon, top right) → Error Workflow → select `Error Handler — Job Tracker` → Save
+8. **Create Google Sheet** at sheets.google.com:
+   - New spreadsheet, name it `AI Job Tracker`
+   - Rename Sheet1 tab to `Job Tracker`
+   - Row 1 headers (A–R): `Date Submitted | Company | Job Title | Location | Job Type | Salary Range | Experience Required | Fit Score | Fit Label | Recommendation | Top Skills Required | My Skill Gaps | Keywords to Use | Why Good Fit | Job URL | Status | Notes | Applied Date`
+9. **Create Notion Database**:
+   - New page → Table (full page), name it `Job Applications`
+   - Add columns as documented in `docs/setup-guide.md` Step 4
+   - Connect your n8n integration: click ••• → Connections → select your integration
+10. **Activate the main workflow** — toggle the Active switch (top right)
+11. **Test it** with a curl command (after workflow is active)
+
+---
+
+## Verification Plan
+
+After Docker is running and credentials are set:
+1. Run the curl test from `docs/setup-guide.md` Step 7 with a real LinkedIn/Indeed URL
+2. Confirm Telegram message arrives within 30 seconds
+3. Confirm new row appears in Google Sheets
+4. Confirm new page appears in Notion
+
